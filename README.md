@@ -790,8 +790,8 @@ https://doi.org/10.6084/m9.figshare.35124685
 **Andriy Polishchuk** — CRYPTON Systems Lab
 📧 andriy.polishchuk.a@gmail.com
 
-*Independent researcher. CRYPTON Systems Lab is an independent research group and not an
-institutional affiliation.*
+*Independent researcher. CRYPTON Systems Lab is my one-person research project,
+not an institution.*
 
 ---
 
