@@ -39,7 +39,6 @@ ECDSA-Research/
 │   └── transaction_list_20261120215029_8ce2f082.txt   # legacy curve (100K tx sampled;     _,_,_,D,_ cases)
 ├── docs/
 │   ├── ECDSA_coincidence_classes.pdf                  # see "Current publications"
-│   ├── ECDSA_coincidence_classes_extended.pdf         # see "Current publications"
 │   ├── null_model_experiment.py, .txt                 # class census, real vs null model; output
 │   ├── exact_class_counts.py, .txt                    # exhaustive class counts quoted below, output
 │   └── readme_measurements.py, .txt                   # sampled measurements quoted below, output
@@ -753,18 +752,13 @@ https://doi.org/10.21203/rs.3.rs-6790872/v1
 
 ## Current publications
 
-Algebraic Coincidence Classes in ECDSA: Chance-Rate Occurrence and a Constructive
-Separation
-
-```text
-https://doi.org/10.6084/m9.figshare.33235473
-```
-
 On the Public-Actionability of Algebraic Coincidences in ECDSA Signatures
 
 ```text
-https://doi.org/10.6084/m9.figshare.35124685
+https://eprint.iacr.org/2026/xxxx (on review)
 ```
+
+[![ECDSA coincidence classes (PDF)](https://img.shields.io/badge/PDF-ECDSA_coincidence_classes-red?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciICB2aWV3Qm94PSIwIDAgMTQgMTQiPjxwYXRoIGZpbGw9IiNmZmYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTIgMWg3djNoM3Y5SDJ6TTEwIDFsMiAyaC0yek00IDZoNnYxSDR6bTAgMmg2djFINHptMCAyaDR2MUg0eiIvPjwvc3ZnPiAg)](docs/ECDSA_coincidence_classes.pdf)
 
 ---
 
@@ -787,11 +781,9 @@ https://doi.org/10.6084/m9.figshare.35124685
 
 ## Author
 
-**Andriy Polishchuk** — CRYPTON Systems Lab
+**Andriy Polishchuk** — Independent researcher: working and publishing outside
+an institutional affiliation
 📧 andriy.polishchuk.a@gmail.com
-
-*Independent researcher. CRYPTON Systems Lab is my one-person research project,
-not an institution.*
 
 ---
 
