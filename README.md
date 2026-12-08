@@ -782,8 +782,7 @@ https://eprint.iacr.org/2026/xxxx (on review)
 ## Author
 
 **Andriy Polishchuk** — Independent researcher: working and publishing outside
-an institutional affiliation
-📧 andriy.polishchuk.a@gmail.com
+an institutional affiliation. Email: andriy.polishchuk.a@gmail.com
 
 ---
 
