@@ -745,6 +745,7 @@ Paper: "On the Public-Actionability of Algebraic Coincidences in ECDSA Signature
 (Andriy Polishchuk, November 2026).
 
 ```text
+https://ia.cr/2026/3258
 https://doi.org/10.6084/m9.figshare.35275306
 ```
 
