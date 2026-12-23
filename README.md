@@ -41,7 +41,8 @@ ECDSA-Research/
 │   ├── ECDSA_coincidence_classes.pdf                  # see "Current publications"
 │   ├── null_model_experiment.py, .txt                 # class census, real vs null model; output
 │   ├── exact_class_counts.py, .txt                    # exhaustive class counts quoted below, output
-│   └── readme_measurements.py, .txt                   # sampled measurements quoted below, output
+│   ├── readme_measurements.py, .txt                   # sampled measurements quoted below, output
+│   └── low_s_measurements.py, .txt                     # class counts under low-S / low-R signing, output
 ├── src/
 │   ├── ecurve/
 │   │   ├── secp256k1.py, .txt                         # curve arithmetic, RFC 6979, sighash preimages; demo output
@@ -71,6 +72,7 @@ Every report in `data/` was written by `generate_transactions.py` with:
 | `…211000_0d254a9b` | legacy | the same plus `--curve-mode legacy` (2,000 constructed signatures; class B is skipped) |
 | `…214204_d7286821` | test | `--keys 5000 --tx-per-key 2000 --seed 20261120` (10⁷ sampled signatures) |
 | `…215029_8ce2f082` | legacy | `--curve-mode legacy --keys 5000 --tx-per-key 20 --seed 20261120` (10⁵ sampled signatures) |
+| `…121606_ddbac9c8` | test | `--keys 5000 --tx-per-key 2000 --seed 20261120 --low-s` — the same 10⁷ draws as `…d7286821`, classified on the low-S representative ([Low-S and low-R](#low-s-and-low-r-what-they-change)) |
 
 With `--seed` a run replays its rows and its counts exactly; only the file name
 (time stamp and random tag) and `Spent time` differ.
@@ -83,7 +85,8 @@ Python **3.8 or newer**. Everything under `src/` is standard library only — no
 `pip install` step. The suite passes on 3.8.20, 3.9.25 and 3.13.
 
 `docs/null_model_experiment.py` and `docs/exact_class_counts.py` need **numpy**;
-`docs/readme_measurements.py` is standard library only.
+`docs/readme_measurements.py` and `docs/low_s_measurements.py` are standard
+library only.
 
 `pow(x, -1, m)` sets the 3.8 floor.
 
@@ -94,7 +97,7 @@ Python **3.8 or newer**. Everything under `src/` is standard library only — no
 ```bash
 git clone <this-repo> && cd ECDSA-Research
 
-python3 src/tests/run_tests.py                   # 41 checks, tabular output
+python3 src/tests/run_tests.py                   # 46 checks, tabular output
 python3 src/utils/generate_transactions.py       # test curve, 5000 keys -> data/
 python3 src/utils/find_common_private_key.py     # bundled 4-transaction demo
 ```
@@ -111,7 +114,7 @@ python3 src/utils/find_common_private_key.py     # bundled 4-transaction demo
 | n | 99667 (prime, cofactor 1) | the standard group order |
 | z | random, **not bound to the message** | dSHA256 of a Bitcoin sighash preimage |
 | k | random (`SystemRandom` by default) | RFC 6979, deterministic |
-| s | as computed | as computed — **no** low-S normalisation, **no** low-R grinding |
+| s | as computed | as computed; `--low-s` / `--grind-r` switch on the Bitcoin Core shape |
 
 The test curve is a genuine elliptic curve: `G` lies on it, `#E = n = 99667`,
 `n` is prime and `(n−1)·G = −G`, hence the cofactor is 1 — all of this is
@@ -123,14 +126,20 @@ signing oracle. That is deliberate — it makes the test curve a fast statistica
 sandbox — but it means test-mode results describe the algebra of the triples,
 not the behaviour of a deployed signer.
 
-`legacy` mode is not Bitcoin Core's signer either. libsecp256k1 always emits
+By default `legacy` mode is not Bitcoin Core's signer. libsecp256k1 always emits
 low-S signatures (`s ≤ n/2`), and Bitcoin Core (since 0.17) also grinds the
-nonce until `r < 2²⁵⁵`. `legacy` mode does neither: of the 1000 rows printed in
+nonce until `r < 2²⁵⁵`. Plain RFC 6979 does neither: of the 1000 rows printed in
 `data/transaction_list_20261120215029_8ce2f082.txt`, 519 are high-S, 509 high-R,
-and only 229 have the shape Bitcoin Core would emit. Because the
-classification depends on the integer representative of `s` (see
-[Known limits](#known-limits)), legacy-mode statistics describe plain RFC 6979
-signatures, not the signatures found on the Bitcoin blockchain.
+and only 229 have the shape Bitcoin Core would emit (25.14 % over 20,000
+signatures, as the 1/4 one expects).
+
+Because the classification depends on the integer representative of `s` (see
+[Known limits](#known-limits)), that gap had to be measured rather than waved
+away. `--low-s` and `--grind-r` switch both behaviours on, and
+[Low-S and low-R: what they change](#low-s-and-low-r-what-they-change) reports
+what the class statistics do: the 25 % case-D law and the case-A rate are
+invariant — provably, not just within error bars — while the case-E rate rises
+by exactly 25 %, from 4/(3n) to 5/(3n).
 
 ---
 
@@ -235,6 +244,8 @@ python3 src/utils/generate_transactions.py \
 | `--seed N` | — | reproducible run: fixes the **keys** and every signed message, so `z`, `k` and the report rows replay on both curves (legacy `prev_txid` included); omit for system entropy |
 | `--out-dir PATH` | `data/` | report destination |
 | `--sig-type {p2pkh,p2wpkh}` | `p2pkh` | legacy-mode sighash flavour |
+| `--low-s` | off | emit the canonical low-S representative (`s ≤ n/2`), as libsecp256k1 does; the nonce is negated with it, so the hidden split still sums to the reported `s` |
+| `--grind-r` | off | grind the RFC 6979 nonce until `r < 2²⁵⁵`, as Bitcoin Core ≥ 0.17 does to save a DER byte (legacy mode only); with `--low-s` this is a Bitcoin Core signer |
 | `--demo` | off | one key-generation / signing / verification round, then exit (writes no report) |
 | `--tx-with-classes A B E` | — | **construct** signatures of the named classes instead of sampling (see below) |
 
@@ -603,7 +614,7 @@ enumeration (`docs/exact_class_counts.py`); the 10⁷ sampled run agrees with it
 | case | exact rate per signature | 10⁷ run (`…214204_d7286821`) |
 | :----- | :------------------------- | :----------------------------- |
 | A | 2.5073·10⁻⁶ ≈ 1/(4(n−1)) (null model); 2.5071·10⁻⁶ with the real nonce map | 27 (25.1 expected) |
-| E | 4/(3n) = 1.3378·10⁻⁵ (132,884 of the (n−1)² pairs) | 130 (133.8 expected) |
+| E | 4/(3n) = 1.3378·10⁻⁵ (132,884 of the (n−1)² pairs); 5/(3n) under low-S | 130 (133.8 expected) |
 | B (label) | 1.6709·10⁻¹⁰ (165,421 of (n−1)³) | 0 (0.0017 expected) |
 
 Case E has two families, `S % 4 == 1` and `S % 4 == 2`, of exactly equal size
@@ -631,6 +642,116 @@ events occur with probability ≈ 2⁻²⁵⁶ per signature. Nothing here is a 
 attack on Bitcoin keys, and the code makes no attempt to be one — `legacy` mode
 exists so the same algebra can be checked at full scale, and
 `find_common_private_key.py` refuses to run there.
+
+### Low-S and low-R: what they change
+
+Bitcoin never relays the representative plain RFC 6979 produces: libsecp256k1
+always returns `s ≤ n/2`, and Core ≥ 0.17 grinds the nonce until `r < 2²⁵⁵`.
+Since the classification reads integer representatives, that is a question about
+the taxonomy, not a cosmetic one. `--low-s` and `--grind-r`
+([`generate_transactions.py`](#generate_transactionspy)) answer it.
+
+`--low-s` does not patch `s`. It returns the signature the **negated nonce**
+would have produced — `s → n − s`, `k → n − k`, `k⁻¹ → n − k⁻¹`, `r_y → p − r_y`,
+with `r` unchanged, because `(n−k)·G = (x, p−y)`. The hidden parts negate with
+the nonce (`s_zk = z·(n−k)⁻¹ = −z·k⁻¹`), so the split still sums to the reported
+`s` and the research columns stay honest.
+
+The emulation is not an approximation. `--low-s --grind-r` reproduces
+libsecp256k1's own `(r, s)` byte for byte, grinding ladder included: Core's retry
+feeds the attempt counter as a little-endian `uint32` in a 32-byte extra-entropy
+block to `nonce_function_rfc6979`, and this does the same (test 42 carries four
+known answers from libsecp256k1, needing 0 to 3 retries; the branch was checked
+against libsecp256k1 on 400 further signatures while it was written).
+
+`docs/low_s_measurements.py` signs the same 20,000 messages with the same 1000
+keys under all four settings (seed 20261223, so the four columns differ only by
+the signer):
+
+| | plain RFC 6979 | + low-S | + low-R | Core (both) |
+| :--- | ---: | ---: | ---: | ---: |
+| high-S | 49.67 % | 0 % | 50.17 % | 0 % |
+| high-R | 50.05 % | 50.05 % | 0 % | 0 % |
+| Core shape | 25.14 % | 49.95 % | 49.83 % | 100 % |
+| class A / B / C / E | 0 | 0 | 0 | 0 |
+| class D | 4915 (24.57 %) | 4974 (24.87 %) | 4943 (24.71 %) | 4969 (24.84 %) |
+| unclassified | 75.42 % | 75.13 % | 75.28 % | 75.16 % |
+| HYP-001 (of class D) | 1.40 % | 1.19 % | 1.25 % | 1.07 % |
+
+**The 25 % law is exactly invariant, not merely stable.** `a` is valid exactly
+when `s < s_zr < 2s` over the integers, so for a fixed `s` the number of
+admissible `s_zr` is `min(2s, n) − s − 1 = min(s, n−s) − 1`: above `n/2` every
+`s_zr > s` works, below it only those under `2s`. Low-S maps `s` to
+`min(s, n−s)`, which leaves that count unchanged **term by term** — the quarter
+is not an artefact of the high-S half. Summed over secp17k1 both representatives
+give the same 2,483,278,056 admissible `(s, s_zr)` pairs (test 45 checks the
+equivalence and the 1/4 on 2·10⁵ samples at secp256k1 scale).
+
+**Case A follows**, since it fires on exactly one `s_zk` per admissible pair. The
+only difference is the `a ≡ 0` exclusion (`(s_zr − s) | s`), which depends on the
+divisors of the representative: 1,013,016 excluded pairs plain against 993,768
+with low-S, moving the rate from 2.498930·10⁻¹ to 2.498949·10⁻¹ of all pairs —
+the sixth significant digit.
+
+**Case E is the exception, and it gets more common.** Its detector reads
+`S % 4`, and low-S maps the pair sum `T` to `2n − T`, which lands in the
+admissible residues more often. Exhaustively over the `(n−1)²` pairs of
+secp17k1 (`docs/low_s_measurements.py`, cross-checked against a brute-force
+double loop on n = 17, 101, 1009, 2003):
+
+| | case-E pairs | rate |
+| :--- | ---: | ---: |
+| plain | 132,884 | 1.3378·10⁻⁵ = 4/(3n) |
+| low-S | 166,100 | 1.6722·10⁻⁵ = 5/(3n) |
+
+Exactly a quarter more. It changes no conclusion — 5/(3n) on secp256k1 is still
+≈ 2⁻²⁵⁴ per signature, i.e. guessing — but the rate quoted under
+[Measured results](#measured-results) is the plain-RFC 6979 one, and the
+Bitcoin-shaped rate is 25 % higher.
+
+Classes A, B and E fire at 10⁻⁵ and below, so 20,000 signatures cannot see them
+at all — hence the row of zeros. The test curve can: at n = 99667 the same 10⁷
+draws can be classified under both representatives, and the plain column
+reproduces the committed `…214204_d7286821` report exactly, counter for counter.
+
+| 10⁷ sampled signatures, secp17k1, `--seed 20261120` | plain | + low-S |
+| :--- | ---: | ---: |
+| class A | 27 | 34 |
+| class C | 5547 | 5702 |
+| class D | 2,494,243 | 2,495,612 |
+| class E | 130 | 162 |
+| unclassified | 7,500,053 | 7,498,490 |
+| HYP-001 | 29,874 (1.198 % of D) | 23,171 (0.928 % of D) |
+| recovery verified | 157 | 196 |
+
+Case E lands where the enumeration says it should: 130 against 133.8 expected,
+162 against 167.2, a ratio of 1.246 against the exact 1.2499. Class D moves by
+0.05 % and class A by 7 rows on ~30, both noise, as the proofs above require.
+More case-E rows mean more recovered keys — 196 against 157 — which is the one
+place where the canonical representative is, very slightly, friendlier to a
+would-be attacker.
+
+**HYP-001 is the second thing that does change, and it drops by a quarter.**
+29,874 → 23,171 is a relative drop of 22.4 %, about 30 σ; the secp256k1 run
+above (1.40 % → 1.07 %) and the null model (×0.764 on 2·10⁶ triples) agree on
+both the direction and the size, so the "1.5 σ" of the 20,000-signature column
+was simply too small a sample to call it.
+
+The cause is in the gate, not the identity. Of its three conditions
+(`N > 1`, `s > s_zk`, `s_zk` even) only `s > s_zk` depends on the
+representative, and it is decisive: it passes with probability
+`E[s | class D] / n`, and class-D membership weights a representative by
+`min(s, n−s)`. Plain that expectation is `n/2` by symmetry; after low-S, `s`
+is folded into `[1, n/2]`, where the weight makes the density proportional to
+`s` and the expectation `n/3`. So the gate's pass rate falls from 50.1 % to
+33.4 % of class D (`docs/low_s_measurements.py` prints the decomposition).
+Conditionally on passing, the identity then fires *more* often — 6.89 % against
+8.89 % — which recovers part of the loss; net, ×0.76.
+
+So the published HYP-001 rate, like the case-E rate, belongs to the
+plain-RFC 6979 representative. That it moves at all is the sharpest evidence for
+the caveat the taxonomy carries from the start: these are statistics about
+chosen integer representatives, not about ℤₙ.
 
 ### The case-B formula event
 
@@ -713,15 +834,26 @@ Second, the null-model rate is not the rate on the case-D population: in the
 327 / 24,874 = **1.31 %**. The null model and the observed population are not
 conditioned the same way.
 
+Third, the rate is not invariant under the choice of representative: on the
+low-S representative the same 10⁷ draws give 23,171 / 2,495,612 = **0.93 %**,
+because the gate's `s > s_zk` passes a third of the time rather than half
+([Low-S and low-R](#low-s-and-low-r-what-they-change)). The scale-invariance
+claim above is about `n`, not about `s` versus `n − s`.
+
 ---
 
 ## Known limits
 
 * `test`-mode `z` is not a hash of the message, so test-mode triples are not
   signatures a verifier would accept against a message.
-* `legacy` mode signs with plain RFC 6979 — no low-S normalisation, no low-R
-  grinding — so its signatures are not distributed like Bitcoin Core's
-  ([The curves](#the-curves)).
+* `legacy` mode signs with plain RFC 6979 by default — no low-S normalisation,
+  no low-R grinding — so its signatures are not distributed like Bitcoin Core's
+  ([The curves](#the-curves)). `--low-s --grind-r` fixes that, and the class
+  statistics under it are measured in
+  [Low-S and low-R](#low-s-and-low-r-what-they-change): the case-D quarter and
+  the case-A rate are invariant, the case-E rate is 25 % higher and the HYP-001
+  rate is a quarter lower. Reports written before those flags existed describe
+  the plain representative.
 * Cases C and D have no recovery formula of their own: `m1` is not a function
   of the public data. A signature labelled C or D can still be recovered by the
   case-B formula ([The case-B formula event](#the-case-b-formula-event)).
@@ -735,7 +867,9 @@ conditioned the same way.
   `s_zr > s` and `m1 > 1` treat elements of ℤₙ as integers, and `n` is odd, so
   `s` and `s + n` are the same group element with different parity — case E
   relies on exactly this by choosing `S ∈ {s, s+n}`. Any statistic drawn from
-  these tests describes the chosen integer representatives, not the group.
+  these tests describes the chosen integer representatives, not the group —
+  which is why moving to Bitcoin's representative moves the case-E rate by a
+  quarter ([Low-S and low-R](#low-s-and-low-r-what-they-change)).
 
 ---
 

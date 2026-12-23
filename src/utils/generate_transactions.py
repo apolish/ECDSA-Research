@@ -712,10 +712,45 @@ def _write_report(
     return path
 
 
+def _sampling_preamble(
+    curve: CurveParams, sig_type: str, low_s: bool, grind_r: bool
+) -> str:
+    """Preamble of a sampling report: what was signed, and how.
+
+    The first sentence is the one reports carried before the signer flags
+    existed, so a report is comparable with the older ones in ``data/``; the
+    second names the flags, because the class statistics below depend on them.
+    """
+    if curve.mode == "legacy":
+        kind = "BIP 143 SegWit v0" if sig_type == "p2wpkh" else "legacy P2PKH"
+        note = f"Using {kind} preimage for signing."
+    else:
+        note = "Using random message hashes and nonces (only for test curves)."
+
+    if low_s and grind_r:
+        note += (" Signer: RFC 6979 with low-S normalisation and low-R grinding"
+                 " (r < 2^255), i.e. the shape Bitcoin Core emits.")
+    elif low_s:
+        note += (" Signer: RFC 6979 with low-S normalisation (s <= n/2), without"
+                 " low-R grinding.")
+    elif grind_r:
+        note += (" Signer: RFC 6979 with low-R grinding (r < 2^255), without"
+                 " low-S normalisation.")
+    else:
+        note += (" Signer: plain RFC 6979 -- no low-S normalisation, no low-R"
+                 " grinding." if curve.mode == "legacy" else "")
+    return note
+
+
 # ======================================================================
 # DEMO
 # ======================================================================
-def _print_once_demo(ec: Secp256k1, sig_type: str = "p2pkh") -> None:
+def _print_once_demo(
+    ec: Secp256k1,
+    sig_type: str = "p2pkh",
+    low_s: bool = False,
+    grind_r: bool = False,
+) -> None:
     """Single key-generation / signing / verification round (``--demo``).
 
     In legacy mode ``sig_type`` selects the P2PKH or the BIP 143 preimage.
@@ -746,7 +781,7 @@ def _print_once_demo(ec: Secp256k1, sig_type: str = "p2pkh") -> None:
         message = b"Hello, secp256k1!"
         print("Using arbitrary message for signing (test curve).")
 
-    signature = ec.sign_message(private_key, message)
+    signature = ec.sign_message(private_key, message, low_s=low_s, grind_r=grind_r)
     z, r_x, _r_y, s, k, k_inv = signature
     print("Signature parameters:")
     print(f"  z:     {hex(z)[2:]}")
@@ -814,6 +849,8 @@ def _collect_rows(
     min_start_range: int,
     sig_type: str = "p2pkh",
     progress: bool = True,
+    low_s: bool = False,
+    grind_r: bool = False,
 ) -> Tuple[List[Sequence[object]], Dict[str, object]]:
     curve = ec.curve
     n = curve.n
@@ -840,7 +877,8 @@ def _collect_rows(
 
         for _ in range(transaction_limit_per_key):
             msg = _build_message(ec, public_key, sig_type)
-            z, r_x, r_y, s, k, k_inv = ec.sign_message(current_key, msg, min_start_range)
+            z, r_x, r_y, s, k, k_inv = ec.sign_message(
+                current_key, msg, min_start_range, low_s=low_s, grind_r=grind_r)
             generated_tx_count += 1
 
             s_zk = (z * k_inv) % n
@@ -1084,6 +1122,16 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--demo", action="store_true",
                    help="Run one key-generation / signing / verification round and exit")
     p.add_argument("--sig-type", choices=["p2pkh", "p2wpkh"], default="p2pkh")
+    p.add_argument("--low-s", action="store_true",
+                   help="Emit the canonical low-S representative (s <= n/2), as "
+                        "libsecp256k1 and therefore every Bitcoin Core signature "
+                        "does. The nonce is negated with it, so the hidden split "
+                        "still sums to the reported s. The classification reads "
+                        "integer representatives, so this changes the statistics.")
+    p.add_argument("--grind-r", action="store_true",
+                   help="Grind the RFC 6979 nonce until r < 2^255, as Bitcoin "
+                        "Core (>= 0.17) does to save a DER byte (legacy mode only). "
+                        "Use together with --low-s to emulate a Core signer.")
     p.add_argument(
         "--tx-with-classes", nargs="+", metavar="CLASS", type=str.upper,
         choices=["A", "B", "E"], default=None,
@@ -1122,9 +1170,15 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         raise ValueError("--d-case-digit must be -1 (all) or a level >= 0")
     if not 1 <= args.min_start_range < curve.n:
         raise ValueError("--min-start-range must be in [1, n-1]")
+    if args.grind_r and curve.mode != "legacy":
+        raise ValueError("--grind-r is defined for --curve-mode legacy only")
+    if (args.low_s or args.grind_r) and args.tx_with_classes:
+        raise ValueError(
+            "--low-s/--grind-r apply to sampled signatures; --tx-with-classes "
+            "constructs z to land in a class and does not sign a message")
 
     if args.demo:                 # one round, no report
-        _print_once_demo(ec, args.sig_type)
+        _print_once_demo(ec, args.sig_type, args.low_s, args.grind_r)
         return
 
     if args.tx_with_classes:
@@ -1150,8 +1204,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         d_case_digit=args.d_case_digit,
         min_start_range=args.min_start_range,
         sig_type=args.sig_type,
+        low_s=args.low_s,
+        grind_r=args.grind_r,
     )
-    path = _write_report(curve, rows, stats, args.sig_type, args.out_dir or _default_out_dir())
+    path = _write_report(curve, rows, stats, args.sig_type,
+                         args.out_dir or _default_out_dir(),
+                         preamble_note=_sampling_preamble(
+                             curve, args.sig_type, args.low_s, args.grind_r))
     print(f"Wrote report: {path}")
     print(f"Recovered and verified: {stats['recovery_verified']} "
           f"of {stats['recovery_attempts']} candidate(s).")
