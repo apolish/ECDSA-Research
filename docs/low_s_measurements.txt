@@ -1,9 +1,9 @@
 legacy curve, 1000 keys x 20 tx = 20000 signatures per column, seed 20261223
 
-  plain RFC 6979         done in 142 s
-  + low-S                done in 127 s
-  + low-R                done in 278 s
-  Core (low-S+low-R)     done in 248 s
+  plain RFC 6979         done in 113 s
+  + low-S                done in 112 s
+  + low-R                done in 226 s
+  Core (low-S+low-R)     done in 237 s
 
                               plain RFC 6979               + low-S               + low-R    Core (low-S+low-R)
 high-S                        9935 (49.67 %)            0 (0.00 %)       10034 (50.17 %)            0 (0.00 %)
@@ -20,6 +20,11 @@ HYP-001 / class D                69 (1.40 %)           59 (1.19 %)           62 
 exact case-E count on secp17k1 (uniform pair model, n = 99667):
   plain    132884 pairs  rate 1.337761e-05  = 1.0000 x 4/(3n)
   low-S    166100 pairs  rate 1.672151e-05  = 1.2499 x 4/(3n)
+
+HYP-001 gate on the null model (1000000 triples, n = 99667):
+               class D       N > 1    s > s_zk   s_zk even   all three     HYP-001
+plain           249916      85.9%      50.1%      50.1%      18.0%     1.258%
+low-S           249187      88.1%      33.3%      49.9%      10.6%     0.945%
 
 case-D levels (share of class D):
                               plain RFC 6979               + low-S               + low-R    Core (low-S+low-R)

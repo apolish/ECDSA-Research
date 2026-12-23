@@ -50,7 +50,12 @@ from ecurve.secp256k1 import (  # noqa: E402
     Secp256k1,
     make_bitcoin_legacy_sighash_message,
 )
-from utils.generate_transactions import analyse_signature, rand_bytes  # noqa: E402
+from utils.generate_transactions import (  # noqa: E402
+    _check_hypothesis_001,
+    analyse_signature,
+    auxiliary_a,
+    rand_bytes,
+)
 
 SETTINGS: Tuple[Tuple[str, bool, bool], ...] = (
     ("plain RFC 6979", False, False),
@@ -142,6 +147,46 @@ def exact_case_e_pairs(n: int, low_s: bool) -> int:
     return total
 
 
+def gate_decomposition(n: int, samples: int, seed: int = 3) -> None:
+    """Why HYP-001 fires less often on the low-S representative.
+
+    HYP-001's gate is ``N > 1 and s > s_zk and s_zk even``.  Of the three,
+    only ``s > s_zk`` is representative-dependent, and strongly so: it passes
+    with probability ``E[s | class D] / n``, and class-D membership weights a
+    representative by ``min(s, n-s)``.  Plain, that expectation is ``n/2`` by
+    symmetry; after low-S it is ``n/3``, because ``s`` is folded into
+    ``[1, n/2]`` where the weight makes the density proportional to ``s``.
+    Hence 1/2 -> 1/3, measured below on the uniform ``(s, s_zr, s_zk)`` model
+    (the null model of ``docs/exact_class_counts.py``, no curve involved).
+    """
+    print(f"\nHYP-001 gate on the null model ({samples} triples, n = {n}):")
+    print(f"{'':<12}{'class D':>10}{'N > 1':>12}{'s > s_zk':>12}"
+          f"{'s_zk even':>12}{'all three':>12}{'HYP-001':>12}")
+    for low_s in (False, True):
+        rng = random.Random(seed)        # the same stream in both columns
+        d = n_gt_1 = s_gt = even = gate = hyp = 0
+        for _ in range(samples):
+            s_val = rng.randrange(1, n)
+            s_zr = rng.randrange(1, n)
+            s_zk = rng.randrange(1, n)
+            if low_s and s_val > n // 2:  # the negated-nonce representative
+                s_val, s_zk = n - s_val, n - s_zk
+            a = auxiliary_a(s_val, s_zr, n)
+            if a is None or s_zk % a == 0:
+                continue                 # not class D
+            d += 1
+            level = s_zk // a
+            n_gt_1 += level > 1
+            s_gt += s_val > s_zk
+            even += s_zk % 2 == 0
+            if level > 1 and s_val > s_zk and s_zk % 2 == 0:
+                gate += 1
+            hyp += _check_hypothesis_001(level, s_val, s_zk, a) == "HYP-001"
+        label = "low-S" if low_s else "plain"
+        print(f"{label:<12}{d:>10}{n_gt_1 / d:>11.1%}{s_gt / d:>11.1%}"
+              f"{even / d:>11.1%}{gate / d:>11.1%}{hyp / d:>11.3%}")
+
+
 def _pct(part: int, total: int) -> str:
     return f"{100.0 * part / total:.2f} %" if total else "-"
 
@@ -194,6 +239,8 @@ def main() -> None:
           f"  = {plain_e * 3 * small_n / pairs / 4:.4f} x 4/(3n)")
     print(f"  low-S  {low_s_e:>8} pairs  rate {low_s_e / pairs:.6e}"
           f"  = {low_s_e * 3 * small_n / pairs / 4:.4f} x 4/(3n)")
+
+    gate_decomposition(small_n, 1_000_000)
 
     print("\ncase-D levels (share of class D):")
     seen = sorted({lvl for _, r in results for lvl in r["levels"]})[:6]

@@ -1199,6 +1199,7 @@ class TestCoreSignerShape(ResearchTestCase):
         "test_low_s_returns_the_negated_nonce_signature",
         "test_grinding_is_refused_on_the_test_curve",
         "test_class_d_rate_is_invariant_under_low_s",
+        "test_hypothesis_001_gate_is_representative_dependent",
     )
 
     # Known answers taken from libsecp256k1 itself (coincurve 21.0.0 driving
@@ -1277,6 +1278,44 @@ class TestCoreSignerShape(ResearchTestCase):
         self.assertLessEqual(sig[3], n // 2)
         self.note("test curve: grind_r raises in signer and CLI, low_s works")
 
+    def test_hypothesis_001_gate_is_representative_dependent(self):
+        """HYP-001's gate `s > s_zk` passes 1/2 of class D, 1/3 after low-S"""
+        # Unlike class D itself, HYP-001 is NOT invariant: it fires about a
+        # quarter less often on the low-S representative (29,874 -> 23,171 over
+        # the 10^7 test-curve run).  The cause is one gate condition.  Class-D
+        # membership weights a representative by min(s, n-s), so
+        # P(s > s_zk | D) = E[s | D]/n is 1/2 by symmetry plain, and 1/3 once
+        # low-S folds s into [1, n/2] and the weight makes the density
+        # proportional to s.  The other two conditions do not move.
+        n = TEST_PARAMS.n
+        measured = {}
+        for low_s in (False, True):
+            rnd = random.Random(17)             # the same stream in both passes
+            d = s_gt = even = fired = 0
+            for _ in range(120_000):
+                s = rnd.randrange(1, n)
+                s_zr = rnd.randrange(1, n)
+                s_zk = rnd.randrange(1, n)
+                if low_s and s > n // 2:        # the negated-nonce signature
+                    s, s_zk = n - s, n - s_zk
+                a = auxiliary_a(s, s_zr, n)
+                if a is None or s_zk % a == 0:  # not class D
+                    continue
+                d += 1
+                s_gt += s > s_zk
+                even += s_zk % 2 == 0
+                fired += _check_hypothesis_001(s_zk // a, s, s_zk, a) == "HYP-001"
+            measured[low_s] = (d, s_gt / d, even / d, fired / d)
+        plain, low = measured[False], measured[True]
+        self.assertAlmostEqual(plain[1], 1 / 2, delta=0.01)   # s > s_zk
+        self.assertAlmostEqual(low[1], 1 / 3, delta=0.01)
+        self.assertAlmostEqual(plain[2], 0.5, delta=0.01)     # parity: unmoved
+        self.assertAlmostEqual(low[2], 0.5, delta=0.01)
+        self.assertAlmostEqual(plain[0] / low[0], 1.0, delta=0.02)  # class D
+        self.assertLess(low[3], 0.85 * plain[3])              # HYP-001 drops
+        self.note(f"s > s_zk: {plain[1]:.3f} -> {low[1]:.3f}; HYP-001 "
+                  f"{plain[3]:.3%} -> {low[3]:.3%}")
+
     def test_class_d_rate_is_invariant_under_low_s(self):
         """P(class D) = E[min(s, n-s)]/n = 1/4, before and after low-S"""
         # auxiliary_a is valid exactly when s < s_zr < 2s (as integers), so
@@ -1313,7 +1352,7 @@ SUITE: Tuple[type, ...] = (
     TestVerification, TestConstruction, TestCommandLine,
     # tests 37-41
     TestSignatureSpace,
-    # tests 42-45
+    # tests 42-46
     TestCoreSignerShape,
 )
 

@@ -72,6 +72,7 @@ Every report in `data/` was written by `generate_transactions.py` with:
 | `…211000_0d254a9b` | legacy | the same plus `--curve-mode legacy` (2,000 constructed signatures; class B is skipped) |
 | `…214204_d7286821` | test | `--keys 5000 --tx-per-key 2000 --seed 20261120` (10⁷ sampled signatures) |
 | `…215029_8ce2f082` | legacy | `--curve-mode legacy --keys 5000 --tx-per-key 20 --seed 20261120` (10⁵ sampled signatures) |
+| `…121606_ddbac9c8` | test | `--keys 5000 --tx-per-key 2000 --seed 20261120 --low-s` — the same 10⁷ draws as `…d7286821`, classified on the low-S representative ([Low-S and low-R](#low-s-and-low-r-what-they-change)) |
 
 With `--seed` a run replays its rows and its counts exactly; only the file name
 (time stamp and random tag) and `Spent time` differ.
@@ -96,7 +97,7 @@ library only.
 ```bash
 git clone <this-repo> && cd ECDSA-Research
 
-python3 src/tests/run_tests.py                   # 45 checks, tabular output
+python3 src/tests/run_tests.py                   # 46 checks, tabular output
 python3 src/utils/generate_transactions.py       # test curve, 5000 keys -> data/
 python3 src/utils/find_common_private_key.py     # bundled 4-transaction demo
 ```
@@ -708,11 +709,49 @@ Exactly a quarter more. It changes no conclusion — 5/(3n) on secp256k1 is stil
 [Measured results](#measured-results) is the plain-RFC 6979 one, and the
 Bitcoin-shaped rate is 25 % higher.
 
-The HYP-001 column moves from 1.40 % to 1.07 % of class D. With ~5000 class-D
-rows per column that is about 1.5 σ, so the honest reading is "no measured
-effect", not "a drop". Classes A, B and E fire at 10⁻⁵ and below, so 20,000
-signatures cannot see them at all; for those the exact counts above, not the
-sampled table, are the evidence.
+Classes A, B and E fire at 10⁻⁵ and below, so 20,000 signatures cannot see them
+at all — hence the row of zeros. The test curve can: at n = 99667 the same 10⁷
+draws can be classified under both representatives, and the plain column
+reproduces the committed `…214204_d7286821` report exactly, counter for counter.
+
+| 10⁷ sampled signatures, secp17k1, `--seed 20261120` | plain | + low-S |
+| :--- | ---: | ---: |
+| class A | 27 | 34 |
+| class C | 5547 | 5702 |
+| class D | 2,494,243 | 2,495,612 |
+| class E | 130 | 162 |
+| unclassified | 7,500,053 | 7,498,490 |
+| HYP-001 | 29,874 (1.198 % of D) | 23,171 (0.928 % of D) |
+| recovery verified | 157 | 196 |
+
+Case E lands where the enumeration says it should: 130 against 133.8 expected,
+162 against 167.2, a ratio of 1.246 against the exact 1.2499. Class D moves by
+0.05 % and class A by 7 rows on ~30, both noise, as the proofs above require.
+More case-E rows mean more recovered keys — 196 against 157 — which is the one
+place where the canonical representative is, very slightly, friendlier to a
+would-be attacker.
+
+**HYP-001 is the second thing that does change, and it drops by a quarter.**
+29,874 → 23,171 is a relative drop of 22.4 %, about 30 σ; the secp256k1 run
+above (1.40 % → 1.07 %) and the null model (×0.764 on 2·10⁶ triples) agree on
+both the direction and the size, so the "1.5 σ" of the 20,000-signature column
+was simply too small a sample to call it.
+
+The cause is in the gate, not the identity. Of its three conditions
+(`N > 1`, `s > s_zk`, `s_zk` even) only `s > s_zk` depends on the
+representative, and it is decisive: it passes with probability
+`E[s | class D] / n`, and class-D membership weights a representative by
+`min(s, n−s)`. Plain that expectation is `n/2` by symmetry; after low-S, `s`
+is folded into `[1, n/2]`, where the weight makes the density proportional to
+`s` and the expectation `n/3`. So the gate's pass rate falls from 50.1 % to
+33.4 % of class D (`docs/low_s_measurements.py` prints the decomposition).
+Conditionally on passing, the identity then fires *more* often — 6.89 % against
+8.89 % — which recovers part of the loss; net, ×0.76.
+
+So the published HYP-001 rate, like the case-E rate, belongs to the
+plain-RFC 6979 representative. That it moves at all is the sharpest evidence for
+the caveat the taxonomy carries from the start: these are statistics about
+chosen integer representatives, not about ℤₙ.
 
 ### The case-B formula event
 
@@ -795,6 +834,12 @@ Second, the null-model rate is not the rate on the case-D population: in the
 327 / 24,874 = **1.31 %**. The null model and the observed population are not
 conditioned the same way.
 
+Third, the rate is not invariant under the choice of representative: on the
+low-S representative the same 10⁷ draws give 23,171 / 2,495,612 = **0.93 %**,
+because the gate's `s > s_zk` passes a third of the time rather than half
+([Low-S and low-R](#low-s-and-low-r-what-they-change)). The scale-invariance
+claim above is about `n`, not about `s` versus `n − s`.
+
 ---
 
 ## Known limits
@@ -806,8 +851,9 @@ conditioned the same way.
   ([The curves](#the-curves)). `--low-s --grind-r` fixes that, and the class
   statistics under it are measured in
   [Low-S and low-R](#low-s-and-low-r-what-they-change): the case-D quarter and
-  the case-A rate are invariant, the case-E rate is 25 % higher. Reports written
-  before those flags existed describe the plain representative.
+  the case-A rate are invariant, the case-E rate is 25 % higher and the HYP-001
+  rate is a quarter lower. Reports written before those flags existed describe
+  the plain representative.
 * Cases C and D have no recovery formula of their own: `m1` is not a function
   of the public data. A signature labelled C or D can still be recovered by the
   case-B formula ([The case-B formula event](#the-case-b-formula-event)).
