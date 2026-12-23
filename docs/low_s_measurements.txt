@@ -1,0 +1,31 @@
+legacy curve, 1000 keys x 20 tx = 20000 signatures per column, seed 20261223
+
+  plain RFC 6979         done in 142 s
+  + low-S                done in 127 s
+  + low-R                done in 278 s
+  Core (low-S+low-R)     done in 248 s
+
+                              plain RFC 6979               + low-S               + low-R    Core (low-S+low-R)
+high-S                        9935 (49.67 %)            0 (0.00 %)       10034 (50.17 %)            0 (0.00 %)
+high-R                       10011 (50.05 %)       10011 (50.05 %)            0 (0.00 %)            0 (0.00 %)
+Core shape                    5028 (25.14 %)        9989 (49.95 %)        9966 (49.83 %)      20000 (100.00 %)
+class A                                    0                     0                     0                     0
+class B                                    0                     0                     0                     0
+class C                                    0                     0                     0                     0
+class D                       4915 (24.57 %)        4974 (24.87 %)        4943 (24.71 %)        4969 (24.84 %)
+class E                                    0                     0                     0                     0
+unclassified                 15085 (75.42 %)       15026 (75.13 %)       15057 (75.28 %)       15031 (75.16 %)
+HYP-001 / class D                69 (1.40 %)           59 (1.19 %)           62 (1.25 %)           53 (1.07 %)
+
+exact case-E count on secp17k1 (uniform pair model, n = 99667):
+  plain    132884 pairs  rate 1.337761e-05  = 1.0000 x 4/(3n)
+  low-S    166100 pairs  rate 1.672151e-05  = 1.2499 x 4/(3n)
+
+case-D levels (share of class D):
+                              plain RFC 6979               + low-S               + low-R    Core (low-S+low-R)
+D0                                    6.10 %                5.73 %                6.84 %                5.98 %
+D1                                    6.49 %                6.31 %                6.82 %                6.12 %
+D2                                    7.26 %                5.61 %                6.88 %                5.45 %
+D3                                    7.08 %                5.93 %                7.22 %                6.08 %
+D4                                    6.04 %                5.97 %                6.01 %                5.92 %
+D5                                    5.35 %                5.05 %                5.50 %                5.07 %

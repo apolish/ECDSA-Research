@@ -47,7 +47,7 @@ if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
 from ecurve.secp256k1 import (  # noqa: E402
-    Secp256k1, TEST_PARAMS, LEGACY_PARAMS,
+    Secp256k1, TEST_PARAMS, LEGACY_PARAMS, LOW_R_THRESHOLD,
     mod_sqrt_all, recover_x_from_s_zk, compress_public_key,
     make_bitcoin_legacy_sighash_message, make_bitcoin_segwit_sighash_message,
 )
@@ -57,6 +57,7 @@ from utils.generate_transactions import (  # noqa: E402
     _check_hypothesis_001, _format_ratio, recover_private_keys, _write_report,
     _collect_rows, _build_report_config, _build_message, _collect_forged_rows,
     build_ec, parse_args, rand_bytes, signature_space, _format_count,
+    auxiliary_a, main as generate_transactions_main,
 )
 from utils.generate_found_classes import (  # noqa: E402
     ECDSAClassGenerator, ClassConstructionError, classify,
@@ -1188,14 +1189,132 @@ class TestSignatureSpace(ResearchTestCase):
         self.note("2 curves x 3 runs (keys, tx per key, fixed key): same lines")
 
 
+# ======================================================================
+# BITCOIN CORE SIGNER EMULATION  (--low-s / --grind-r)
+# ======================================================================
+class TestCoreSignerShape(ResearchTestCase):
+    GROUP = "Low-S normalisation and low-R grinding"
+    TEST_ORDER = (
+        "test_core_signer_matches_libsecp256k1_vectors",
+        "test_low_s_returns_the_negated_nonce_signature",
+        "test_grinding_is_refused_on_the_test_curve",
+        "test_class_d_rate_is_invariant_under_low_s",
+    )
+
+    # Known answers taken from libsecp256k1 itself (coincurve 21.0.0 driving
+    # secp256k1_ecdsa_sign with secp256k1_nonce_function_rfc6979 and Bitcoin
+    # Core's grinding loop: extra entropy = LE32 of the attempt counter in a
+    # 32-byte zero block, retried while r >= 2^255).  libsecp256k1 always
+    # returns low-S, so these are the full Core shape.  Columns: message,
+    # the number of retries Core needed, r, s.
+    KEY = 0xC0FFEE0000000000000000000000000000000000000000000000000000BEEF01
+    VECTORS = (
+        (b"vector 0", 0,
+         0x171869799E1F2EDA2956BAF0C27D0AE5A454AA7D4D57BCE31B26722DE77F3256,
+         0x4D7A7FA035176A8E13FFDAC3A33CCCA29648FF8C114487D3650B61A06B12C49C),
+        (b"vector 3", 1,
+         0x79F7567E8E9E8C591CBA6093F62F6F63062F9C2A1E98C59AEAF3175C39B9C610,
+         0x669D66C620A5EF6D777B849D7927723494CBFD6D13C253047117DF6CC4A32F33),
+        (b"vector 1", 2,
+         0x34B5018EF57907EDFE6D70F877621AF40E695EB0B9EF64FF4A975FD4A6E5F4C2,
+         0x4B8B6EFBF1AF418EDFD059E0A8574A5C3E6402D572BEDC3F05B276D0D6EF0543),
+        (b"vector 72", 3,
+         0x6213242176278731F11009EFA27C5A60A6DA2A836CCDBE364727119AD9F84665,
+         0x182367D3FDC6C9677B87E6A5B7D69FBD05F113F8393A283AB7CDF80BDBBA66DD),
+    )
+
+    def test_core_signer_matches_libsecp256k1_vectors(self):
+        """--low-s --grind-r reproduces libsecp256k1 (r, s), retries included"""
+        ec = Secp256k1(LEGACY_PARAMS)
+        n = LEGACY_PARAMS.n
+        _d, pub = ec.generate_keypair(self.KEY)
+        for msg, retries, r, s in self.VECTORS:
+            sig = ec.sign_message(self.KEY, msg, low_s=True, grind_r=True)
+            self.assertEqual((sig[1], sig[3]), (r, s), msg)
+            self.assertLess(sig[1], LOW_R_THRESHOLD)
+            self.assertLessEqual(sig[3], n // 2)
+            self.assertTrue(ec.verify_signature(pub, sig))
+            self.assertEqual(sig[5], pow(sig[4], -1, n))     # k^-1 follows k
+            self.assertEqual((sig[0] * sig[5] + sig[1] * self.KEY * sig[5]) % n,
+                             sig[3])                         # split sums to s
+            del retries
+        ground = sum(1 for _m, c, _r, _s in self.VECTORS if c)
+        self.note(f"4/4 vectors ({ground} needed 1-3 retries), split consistent")
+
+    def test_low_s_returns_the_negated_nonce_signature(self):
+        """low-S flips s, k, k^-1 and r_y together, and keeps r and z"""
+        n, p = LEGACY_PARAMS.n, LEGACY_PARAMS.p
+        ec = Secp256k1(LEGACY_PARAMS)
+        d = 0x2A3F
+        flipped = 0
+        for i in range(12):
+            msg = f"low-s {i}".encode()
+            z, r, r_y, s, k, k_inv = ec.sign_message(d, msg)
+            lz, lr, lr_y, ls, lk, lk_inv = ec.sign_message(d, msg, low_s=True)
+            self.assertEqual((lz, lr), (z, r))               # same z and r
+            self.assertLessEqual(ls, n // 2)
+            self.assertEqual(ls, min(s, n - s))
+            self.assertEqual(lk_inv, pow(lk, -1, n))
+            # The hidden parts negate with the nonce and still sum to ls.
+            self.assertEqual((lz * lk_inv + lr * d * lk_inv) % n, ls)
+            if s > n // 2:
+                flipped += 1
+                self.assertEqual((lk, lr_y), (n - k, p - r_y))
+            else:
+                self.assertEqual((lk, lk_inv, lr_y), (k, k_inv, r_y))
+        self.assertTrue(0 < flipped < 12, "sample saw only one branch")
+        self.note(f"12 signatures, {flipped} were high-S and got mirrored")
+
+    def test_grinding_is_refused_on_the_test_curve(self):
+        """--grind-r is legacy-only; low-S is not"""
+        ec = Secp256k1(TEST_PARAMS, rng=random.Random(7))
+        n = TEST_PARAMS.n
+        with self.assertRaises(ValueError):
+            ec.sign_message(99, b"x", 1, grind_r=True)
+        with self.assertRaises(ValueError):
+            generate_transactions_main(["--curve-mode", "test", "--grind-r"])
+        sig = ec.sign_message(99, b"x", 1, low_s=True)
+        self.assertLessEqual(sig[3], n // 2)
+        self.note("test curve: grind_r raises in signer and CLI, low_s works")
+
+    def test_class_d_rate_is_invariant_under_low_s(self):
+        """P(class D) = E[min(s, n-s)]/n = 1/4, before and after low-S"""
+        # auxiliary_a is valid exactly when s < s_zr < 2s (as integers), so
+        # P(valid | s) = min(s, n-s)/n: for s > n/2 every s_zr above s works,
+        # for s < n/2 only those below 2s do.  Low-S replaces s by
+        # min(s, n-s), which leaves that expectation untouched -- the 25 % law
+        # is not an artefact of the high-S half.  Checked here on the integers
+        # (no curve), where 200k samples are cheap.
+        n = LEGACY_PARAMS.n
+        rnd = random.Random(11)
+        rates = []
+        for low_s in (False, True):
+            hits = 0
+            total = 200_000
+            for _ in range(total):
+                s = rnd.randrange(1, n)
+                s_zr = rnd.randrange(1, n)
+                if low_s and s > n // 2:
+                    s = n - s
+                valid = auxiliary_a(s, s_zr, n) is not None
+                self.assertEqual(valid, s < s_zr < 2 * s)
+                hits += valid
+            rates.append(hits / total)
+        for rate in rates:
+            self.assertAlmostEqual(rate, 0.25, delta=0.005)
+        self.note(f"plain {rates[0]:.4f} vs low-S {rates[1]:.4f} (both 1/4 +- 0.005)")
+
+
 SUITE: Tuple[type, ...] = (
     # tests 1-25
     TestCurve, TestRecovery, TestFormatting, TestSearch, TestReproducibility,
     TestLegacyPreimages,
     # tests 26-35
     TestVerification, TestConstruction, TestCommandLine,
-    # tests 36-40
+    # tests 37-41
     TestSignatureSpace,
+    # tests 42-45
+    TestCoreSignerShape,
 )
 
 

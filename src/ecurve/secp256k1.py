@@ -19,11 +19,13 @@ SIGNATURE TUPLE
     signer keeps both secret; they are returned here only so the research
     pipeline can compute the hidden split ``s_zk`` / ``s_rxk``.
 
-"legacy" mode signs like plain RFC 6979.  It does NOT apply the low-S
-normalisation (libsecp256k1 always emits s <= n/2) or the low-R grinding
-(Bitcoin Core >= 0.17 retries until r < 2^255), so its signatures are not
-distributed like the ones Bitcoin Core produces: about half are high-S and
-half high-R.
+"legacy" mode signs like plain RFC 6979 by default.  It then applies NEITHER
+the low-S normalisation (libsecp256k1 always emits s <= n/2) NOR the low-R
+grinding (Bitcoin Core >= 0.17 retries until r < 2^255), so its signatures are
+not distributed like the ones Bitcoin Core produces: about half are high-S and
+half high-R.  ``sign_message(..., low_s=True, grind_r=True)`` turns both on and
+emulates a Bitcoin Core signer; see the two methods for what each one does to
+the returned tuple.
 
 PUBLIC-ONLY HELPERS
 ===================
@@ -101,6 +103,11 @@ LEGACY_PARAMS = CurveParams(
     ),
     n=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141,
 )
+
+# A signature has a "low r" when r < 2^255, i.e. the high bit of its 32-byte
+# big-endian encoding is clear and DER does not need a leading zero byte.
+# Bitcoin Core (>= 0.17) grinds the nonce until this holds, saving one byte.
+LOW_R_THRESHOLD = 1 << 255
 
 
 def encode_varint(i: int) -> bytes:
@@ -460,14 +467,25 @@ class Secp256k1:
         """RFC 6979 section 2.3.3."""
         return value.to_bytes(rolen, "big")
 
-    def _rfc6979_k_candidates(self, private_key: int, z: int) -> Iterator[int]:
-        """Yield RFC 6979 nonce candidates, in specification order."""
+    def _rfc6979_k_candidates(
+        self, private_key: int, z: int, extra_entropy: bytes = b""
+    ) -> Iterator[int]:
+        """Yield RFC 6979 nonce candidates, in specification order.
+
+        ``extra_entropy`` is appended to the ``int2octets(x) || int2octets(z)``
+        seed, which is how libsecp256k1's ``nonce_function_rfc6979`` takes its
+        optional 32-byte ``data`` argument -- the mechanism Bitcoin Core drives
+        with a counter when it grinds for a low r (see ``_k_candidates``).  Left
+        empty, the stream is plain RFC 6979.
+        """
         n = self._curve.n
         qlen = n.bit_length()
         holen = hashlib.sha256().digest_size
         rolen = (qlen + 7) // 8
 
-        bx = self._int2octets(private_key, rolen) + self._int2octets(z, rolen)
+        bx = (self._int2octets(private_key, rolen)
+              + self._int2octets(z, rolen)
+              + extra_entropy)
 
         v = b"\x01" * holen
         k = b"\x00" * holen
@@ -610,15 +628,39 @@ class Secp256k1:
         digest = hashlib.sha256(hashlib.sha256(message).digest()).digest()
         return int.from_bytes(digest, "big") % self._curve.n
 
-    def _k_candidates(self, private_key: int, z: int, min_start_range: int) -> Iterator[int]:
+    def _k_candidates(
+        self,
+        private_key: int,
+        z: int,
+        min_start_range: int,
+        grind_r: bool = False,
+    ) -> Iterator[int]:
         """Yield nonce candidates appropriate for the curve mode.
 
         ``min_start_range`` applies to test mode only.  Legacy mode yields the
         RFC 6979 stream unchanged: a conforming signer takes the first in-range
         candidate, not the first one above an arbitrary floor.
+
+        ``grind_r`` switches the legacy stream to Bitcoin Core's grinding
+        ladder (``CKey::Sign``, Core >= 0.17): attempt 0 is plain RFC 6979, and
+        every retry re-seeds the generator with a fresh 32-byte extra-entropy
+        block holding the attempt counter as a little-endian uint32.  The
+        caller rejects a candidate whose r is high and asks for the next one.
+        Core advances the counter only on a high r, while this stream also
+        advances it on the (astronomically unlikely) r == 0 or s == 0, so the
+        two agree on every signature a caller will ever see but are not
+        identical by construction.
         """
         if self._curve.mode == "legacy":
-            yield from self._rfc6979_k_candidates(private_key, z)
+            if not grind_r:
+                yield from self._rfc6979_k_candidates(private_key, z)
+                return
+            counter = 0
+            while True:
+                extra = (b"" if counter == 0
+                         else counter.to_bytes(4, "little") + bytes(28))
+                yield next(self._rfc6979_k_candidates(private_key, z, extra))
+                counter += 1
         else:
             while True:  # uniform on [min_start_range, n-1]
                 yield self._rng.randrange(min_start_range, self._curve.n)
@@ -628,11 +670,33 @@ class Secp256k1:
         private_key: int,
         message: bytes,
         min_start_range: int = 1,
+        *,
+        low_s: bool = False,
+        grind_r: bool = False,
     ) -> Tuple[int, int, int, int, int, int]:
         """Create ECDSA signature for a message using private key.
 
-        Legacy mode is plain RFC 6979: no low-S normalisation and no low-R
-        grinding (see the module docstring).
+        By default legacy mode is plain RFC 6979: no low-S normalisation and no
+        low-R grinding (see the module docstring).  The two flags switch each on
+        and together emulate a Bitcoin Core signer.
+
+        ``low_s`` returns the canonical (BIP 62 / libsecp256k1) representative:
+        when ``s > n/2`` the tuple is replaced by the one the opposite nonce
+        would have produced,
+
+            s -> n - s,   k -> n - k,   k^-1 -> n - k^-1,   r_y -> p - r_y,
+
+        with ``r_x`` unchanged -- ``(n-k)*G`` is the point ``(x, p-y)``, so the
+        result is the same signature a signer that negated its nonce would have
+        emitted, not a patched-up ``s``.  This matters for the research
+        pipeline: the hidden parts negate with the nonce
+        (``s_zk = z*(n-k)^-1 = -z*k^-1``), so the split still sums to the
+        reported ``s``, and the classification -- which reads ``s % 2`` and
+        compares integers -- sees the representative Bitcoin actually relays.
+
+        ``grind_r`` (legacy only) retries the nonce until ``r < 2^255``, so the
+        DER encoding of r takes 32 bytes rather than 33; it is Bitcoin Core's
+        fee optimisation, not a consensus rule.
         """
         if not 1 <= private_key < self._curve.n:
             raise ValueError(f"private key must be in [1, n-1]; got {private_key}")
@@ -640,21 +704,35 @@ class Secp256k1:
             raise ValueError(
                 f"min_start_range must be in [1, n-1]; got {min_start_range}"
             )
+        if grind_r and self._curve.mode != "legacy":
+            raise ValueError(
+                "grind_r emulates Bitcoin Core's low-r grinding and is defined "
+                "for the legacy curve only; on a test curve every r is already "
+                "below 2^255"
+            )
 
+        n = self._curve.n
         z = self.hash_message(message, min_start_range)
-        for k in self._k_candidates(private_key, z, min_start_range):
+        for k in self._k_candidates(private_key, z, min_start_range, grind_r):
             point = self.scalar_multiply(k, self._curve.g)
             if point is None:
                 continue
             x, y = point
-            r_x = x % self._curve.n
+            r_x = x % n
             r_y = y
             if r_x == 0:
                 continue
-            k_inv = self.inverse_mod(k, self._curve.n)
-            s = ((z + r_x * private_key) * k_inv) % self._curve.n
-            if s != 0:
-                return z, r_x, r_y, s, k, k_inv
+            if grind_r and r_x >= LOW_R_THRESHOLD:
+                continue
+            k_inv = self.inverse_mod(k, n)
+            s = ((z + r_x * private_key) * k_inv) % n
+            if s == 0:
+                continue
+            if low_s and s > n // 2:
+                # The signature of the negated nonce: same r_x, mirrored point.
+                s, k, k_inv = n - s, n - k, n - k_inv
+                r_y = self._curve.p - r_y
+            return z, r_x, r_y, s, k, k_inv
         raise RuntimeError("nonce candidate stream exhausted")  # unreachable
 
     def verify_x_candidate(self, x: int, z: int, r: int, s: int) -> bool:
