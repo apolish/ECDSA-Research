@@ -1,0 +1,35 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  run_tests:
+    name: Python ${{ matrix.python-version }}
+    # Pinned rather than ubuntu-latest: actions/python-versions publishes
+    # Python 3.8 builds for Ubuntu 20.04-24.04 only, so a newer "latest"
+    # image would make the 3.8 job fail with "version not found".
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.8", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      # The suite uses only the standard library; no install step needed.
+      # Exit status is 0 on success and 1 on any failure.
+      - name: Run regression suite
+        run: python src/tests/run_tests.py --no-color
