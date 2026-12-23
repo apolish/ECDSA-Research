@@ -742,7 +742,8 @@ conditioned the same way.
 ## Current publications
 
 Paper: "On the Public-Actionability of Algebraic Coincidences in ECDSA Signatures"
-(Andriy Polishchuk, November 2026).
+(Andriy Polishchuk, November 2026). A copy is committed in this repository as
+[`docs/ECDSA_coincidence_classes.pdf`](docs/ECDSA_coincidence_classes.pdf).
 
 ```text
 https://ia.cr/2026/3258
