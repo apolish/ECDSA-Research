@@ -28,6 +28,81 @@ the private key and proves the recovery against the signer's public key.
 
 ---
 
+## Project status: paused indefinitely
+
+**Active work on this repository has stopped.** The question the project set out
+to answer has been answered, and the answer is negative: the `D[i]` transaction
+class carries no publicly actionable algebraic structure, so there is nothing
+here to build an attack — or a partial attack — on. This is a dead end, not a
+pause for lack of time, and the code and data stay published as a negative
+result.
+
+The final check (December 2026, toy curve `secp17k1`, `n = 99667`, 20 000
+signatures, seed 20261120) asked whether conditioning on the level
+`i = floor(s_zk / a)` exposes anything exploitable. Three independent barriers
+each close the question on their own:
+
+1. **The recovery map is a public bijection, not a lever.** Recovering the key
+   from a guessed `s_zk` is `x = z*(s - s_zk) * (r*s_zk)^-1 (mod n)`, a
+   fractional-linear bijection `s_zk <-> x` on ℤₙ* for fixed public `(z, r, s)`
+   — verified on all 20 000 signatures with 0 failures. "Find `s_zk`" is
+   therefore exactly as hard as "find `x`". The class label relabels the unknown;
+   it does not shrink the discrete-log problem.
+2. **The level `i` is a function of the secret, so no public `D[i]` set exists.**
+   `i = floor(s_zk / a)` depends on the secret `s_zk`. From `(z, r, s)` alone an
+   observer cannot assign a signature to its level, and so cannot assemble
+   `D[0]`, `D[1]`, … as sets. Any artefact visible only after conditioning on `i`
+   is, by definition, not publicly actionable. Publicly, the label **D** says
+   only that `s_zk` is not a multiple of `a` — it excludes a set of measure ≈ 0
+   and says nothing further.
+3. **Inside a level window the secret is uniform.** Knowing `i` narrows `s_zk` to
+   `[i*a, (i+1)*a)`. Measured over 5 086 case-D signatures, the position of the
+   true `s_zk` inside its own window has mean 0.495 and standard deviation 0.287
+   (uniform: 0.5 and 0.289), with flat deciles
+   `[499, 511, 521, 537, 536, 505, 474, 508, 500, 495]`. Even if `i` were public
+   — it is not — it would yield about log₂(n/a) ≈ **1 bit** per signature.
+
+Nor is there a route to a sub-exponential algorithm beating Pollard's rho. That
+would require either structure in the curve's point group (smoothness, index
+calculus) or genuine nonce-bit leakage for an HNP/lattice attack
+(Boneh–Venkatesan, Nguyen–Shparlinski; see [References](#references)). The
+taxonomy supplies neither: every test in it (`s % 2`, `s_zr > s`, `m1 > 1`)
+operates on *integer representatives* of ℤₙ and never touches the point group,
+and case D leaks ~1 bit per signature, conditioned on a secret level. HYP-001 is
+a continued-fraction property of the ratio `s_zk / a`, scale-invariant and
+independent of ECDSA and of the structure of `n` ([HYP-001](#hyp-001)). The only
+exploitation mechanism in the code, level-window intersection
+([`find_common_private_key.py`](#find_common_private_keypy)), costs O(a) ≈ O(n)
+per window, takes the secret levels as *input*, and without the on-curve check
+admits impostors — it is a toy-scale tool by construction.
+
+The deciding evidence that all of this is about representatives rather than
+about the group is already in the repository: switching to Bitcoin's low-S
+representative moves the case-E rate up by exactly a quarter and the HYP-001 rate
+down by a quarter ([Low-S and low-R](#low-s-and-low-r-what-they-change)). A
+property that depends on choosing `s` over `n - s` carries no information about
+the ECDLP. On real secp256k1, every event in this taxonomy has probability
+≈ 2⁻²⁵⁶ per signature — indistinguishable from guessing.
+
+**What would justify resuming.** Not a new statistic over the same integer
+representatives; that ground is exhausted. Only one of the following:
+
+* a formula pinning down `m1` (equivalently `s_zk`) in the public data `(z, r, s)`
+  alone, which is the one thing cases C and D are defined by *not* having;
+* a demonstration that some class membership is decidable from public data **and**
+  correlates with bits of `k`, i.e. a real nonce leak usable by an HNP/lattice
+  attack;
+* any statistic in this taxonomy shown to be invariant under the choice of
+  integer representative, which would be the first sign it describes the group
+  rather than the encoding;
+* an observed class event on real secp256k1 at a rate materially above 2⁻²⁵⁶
+  per signature.
+
+Short of that, the conclusions here are final and the repository is archival.
+Issues and questions are still welcome; no further development is planned.
+
+---
+
 ## Repository layout
 
 ```text
